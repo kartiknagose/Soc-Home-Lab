@@ -6,7 +6,7 @@ Continue the attacker story from writeup #3: having created a backdoor
 account and escalated it to sudo, a real attacker's next move is covering
 their tracks. Test whether Wazuh detects two common anti-forensics
 actions — clearing the SSH auth log and clearing shell history — and
-close as much of the resulting gap as possible with a custom rule.
+close each resulting gap with a custom rule.
 
 This is the **Defense Evasion** MITRE tactic — the first of the four
 writeups to cover it. Writeups #1–#3 covered Credential Access, Discovery,
@@ -22,6 +22,12 @@ and Persistence/Privilege Escalation.
   `<ignore type="sregex">.log$|.swp$</ignore>` rule narrowed to just
   `.swp$`. By default, Wazuh's FIM ignores every `.log` file globally —
   `auth.log` was invisible to FIM until this was changed.
+- **Second FIM config change (added after the initial history-clearing
+  test showed zero detection):** `/home/cisco` added to the same
+  realtime `<syscheck>` directories, since `/home` isn't in Wazuh's
+  default FIM scope either (only `/etc`, `/usr/bin`, `/usr/sbin`, `/bin`,
+  `/sbin`, `/boot` are watched out of the box). This is what makes
+  `~/.bash_history` visible to FIM at all.
 
 ## Attack steps
 
@@ -60,40 +66,58 @@ of itself, but left a structural anomaly — an orphaned `session closed`
 with no `session opened` — that a human analyst could spot by eye, even
 without any alert firing.
 
-**Action 2 (`history -c && history -w`) — zero detection, confirmed.**
+**Action 2 (`history -c && history -w`) — initially zero detection, then closed.**
 A targeted search (`full_log:*history*`) across the full event stream
-returned no results at all.
+returned no results at all on the first pass. The reason: `~/.bash_history`
+isn't in Wazuh's default FIM scope (only `/etc`, `/usr/bin`, `/usr/sbin`,
+`/bin`, `/sbin`, `/boot` are watched by default — not `/home`). I added
+`/home/cisco` to the agent's realtime `<syscheck>` directories and wrote
+a second custom rule, 100102, reusing the exact pattern that worked for
+rule 100101 (chain off 550, match the file by regex, check
+`changed_fields` for `size`). Re-running the same attack command fired it
+cleanly: size dropped from `2010` to `0` bytes (alert id
+`1796125602.298036`) — a literal, true drop to zero, not an
+approximation. Unlike `auth.log`, nothing else writes to `.bash_history`
+on its own, so there's no "self-logging floor" here — this is cleaner
+evidence than 100101's.
 
 ## Detection
 
 | Action | Rule | Level | Result |
 |---|---|---|---|
-| `auth.log` truncate (`1502` → `81` bytes) | 550 (generic FIM) + custom **100101** | 7 / 12 | **Detected, live-confirmed.** Custom rule 100101 fired on the size change. |
+| `auth.log` truncate (`1502` → `81` bytes) | 550 (generic FIM) + custom **100101** | 7 / 12 | **Detected, live-confirmed.** |
 | Follow-up self-logging growth (`81` → `386` bytes) | 550 + custom **100101** | 7 / 12 | Also fired — see limitation below. |
-| `history -c && history -w` | — | — | **No alert.** Confirmed gap. |
+| `history -c && history -w` (`2010` → `0` bytes) | 550 (generic FIM) + custom **100102** | 7 / 12 | **Detected, live-confirmed.** |
 
 ## Triage verdict
 
-**Partial detection overall, but the `auth.log` side is now fully closed
-with a confirmed, live-verified custom rule.** `auth.log` tampering is
-caught the moment the file's size changes — truncation included. Shell
-history clearing still leaves **none**, because clearing in-memory shell
-state and rewriting a client-side history file touches nothing that a
-log-based FIM or log collector can see. That gap is a `history -c`
-command away from a clean sweep, and no FIM configuration closes it —
-only command-level auditing (`auditd`) can.
+**Both tested anti-forensics actions are now detected, each via a
+purpose-built custom rule.** `auth.log` tampering is caught the moment
+the file's size changes (rule 100101). Shell history clearing is caught
+the moment `history -w` forces the cleared history back to disk (rule
+100102) — closing what was originally a confirmed blind spot, by
+extending FIM to a directory Wazuh doesn't watch by default and reusing
+the same `changed_fields`-based rule design across both files.
 
-This VM does not have `auditd` installed (confirmed earlier, in writeup
-#3's territory) — `auditd` is the layer that would actually audit **command
-execution** itself, independent of which files get touched. Without it,
-an attacker running `history -c` on this host leaves nothing for Wazuh to
-detect, full stop.
+One precise, honest limitation remains, worth stating rather than
+glossing over: rule 100102 fires on the disk **write** (`history -w`),
+not on `history -c` run alone with no `-w`. A bare `history -c` genuinely
+leaves nothing for any file-based tool to see, since it only touches the
+shell's in-memory state. In practice this is a narrow edge case — it
+only outlives the current shell session, and the realistic, persistent
+version of this attack (the one actually tested here) is the one that
+gets caught. Closing that last sliver fully would require command-level
+execution auditing (`auditd`), which this VM still does not have
+installed — that remains a deliberate scope boundary of this writeup,
+not an oversight.
 
 ## Response recommendation
 
-- Install and enable `auditd` with an execve-watching rule set — this is
-  the only way to catch command-level anti-forensics like `history -c`
-  that don't touch a monitored file.
+- Install and enable `auditd` with an execve-watching rule set to close
+  the one remaining sliver this writeup's FIM-based rules can't reach —
+  a bare `history -c` with no `-w`. This is a smaller, more targeted
+  recommendation than before, now that the realistic persistent version
+  of history clearing is already covered by rule 100102.
 - Forward logs to a remote/centralized syslog collector in near-real-time.
   If `auth.log` is shipped off-host the instant it's written, a local
   truncate can't erase what's already left the machine — this defeats the
@@ -104,7 +128,7 @@ detect, full stop.
 - Treat an orphaned PAM `session closed` (no matching `session opened`)
   as a manual red flag worth a saved search, even without a dedicated rule.
 
-## Detection engineering: closing part of the gap
+## Detection engineering: closing the gap
 
 Rule 550 doesn't say *which* attribute changed — size, permissions,
 ownership, hash, all look the same to it. For a log file like `auth.log`,
@@ -152,6 +176,35 @@ into an actual verdict. A future refinement would be to also check
 field names (`file`, not `path`; `changed_fields`, not
 `changed_attributes`) are confirmed against a real fired alert.
 
+**The same pattern, applied to the second gap.** Once rule 100101's
+design was confirmed working, closing the `history -c && history -w`
+blind spot was a direct reuse of it — extend FIM to the directory that
+contains the target file, then chain a rule off 550 checking
+`changed_fields` for `size`:
+
+[`detection-rules/100102-bash-history-tamper.xml`](../detection-rules/100102-bash-history-tamper.xml)
+
+```xml
+<rule id="100102" level="12">
+  <if_sid>550</if_sid>
+  <field name="file">\.bash_history$</field>
+  <field name="changed_fields">size</field>
+  <description>.bash_history modified - possible history clearing/tampering</description>
+  <mitre>
+    <id>T1070.003</id>
+  </mitre>
+  <group>local,syslog,sshd,log_tampering,defense_evasion,</group>
+</rule>
+```
+
+**Confirmed status:** deployed on the manager and verified live. Running
+`history -c && history -w` against `/home/cisco/.bash_history` dropped
+its size from `2010` to `0` bytes, and rule 100102 fired on that event
+(alert id `1796125602.298036`, level 12, MITRE `T1070.003` / Clear
+Command History). Because nothing else writes to `.bash_history` the
+way `sudo` self-logs to `auth.log`, this alert shows the real, literal
+size drop — no self-logging floor to account for here.
+
 ## Evidence
 
 ![Custom rule 100101 confirmed firing](../screenshots/04-rule-100101-confirmed.png)
@@ -160,8 +213,11 @@ field names (`file`, not `path`; `changed_fields`, not
 ![auth.log FIM alert showing a size change](../screenshots/04-auth-log-fim-change.png)
 *Rule 550 firing on `/var/log/auth.log` after FIM was extended to `/var/log` — proof the file is now actually monitored, which it was not by default.*
 
-![No results for a history-clearing search](../screenshots/04-history-clear-no-results.png)
-*`full_log:*history*` returning zero hits across the full event stream — the confirmed detection gap this writeup is built around.*
+![No results for a history-clearing search (before the fix)](../screenshots/04-history-clear-no-results.png)
+*`full_log:*history*` returning zero hits across the full event stream — the detection gap this writeup originally found, before `/home` was added to FIM and rule 100102 was written.*
+
+[`04-rule-100102-alert.json`](../screenshots/04-rule-100102-alert.json)
+*Full alert JSON for rule 100102 firing on the retest: `syscheck.path` = `/home/cisco/.bash_history`, `size_before: "2010"`, `size_after: "0"`, `rule.id: "100102"`, `rule.level: 12`, MITRE `T1070.003` / Clear Command History — the gap closed.*
 
 ## Tuning/hardening notes
 
@@ -174,10 +230,11 @@ field names (`file`, not `path`; `changed_fields`, not
   "Stored Data Manipulation", Impact tactic) is generic and doesn't
   reflect the actual attacker intent here (Defense Evasion /
   `T1070.002`). The custom rule 100101 carries the more accurate tag.
-- Follow-up: extend rule 100101 to also watch `~/.bash_history` file
-  modifications directly (not just `history -c`/`-w` execution) — a
-  belt-and-suspenders check, since a sufficiently fast attacker could
-  still slip through the execution-level gap without `auditd`.
+- Extending FIM to `/home/cisco` to watch `.bash_history` has the same
+  noise trade-off as extending it to `/var/log`: every file-size change
+  anywhere under that directory is now visible to syscheck, not just the
+  one file this writeup cares about. In production this would be scoped
+  to the specific file, not the whole home directory.
 - Rule 100101 trades precision for simplicity: it alerts on any size
   change to `auth.log`, not just drops. Tightening it to fire only on a
   genuine decrease (using the now-confirmed field names) would cut noise

@@ -1,0 +1,57 @@
+{
+  "_index": "wazuh-alerts-4.x-2026.12.01",
+  "_id": "yQFtMaIBGeeq28U20ppe",
+  "_score": null,
+  "_source": {
+    "syscheck": {
+      "size_before": "2010",
+      "uname_after": "cisco",
+      "mtime_after": "2026-12-01T17:16:42",
+      "inode_before": 400087,
+      "size_after": "0",
+      "gid_after": "1001",
+      "md5_before": "dcec9e5e5adf7b0cdf8cf7d67e1f1d9c",
+      "sha256_before": "b6901599329cc1a873da9ed95ea7885db0a49d96ef8a5a4a8b9a902e44640889",
+      "mtime_before": "2026-11-27T20:22:21",
+      "mode": "realtime",
+      "path": "/home/cisco/.bash_history",
+      "sha1_after": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+      "changed_attributes": ["size", "inode", "mtime", "md5", "sha1", "sha256"],
+      "gname_after": "cisco",
+      "uid_after": "1001",
+      "perm_after": "rw-------",
+      "event": "modified",
+      "md5_after": "d41d8cd98f00b204e9800998ecf8427e",
+      "sha1_before": "d2914fa29778187ab038f636b6f78bc25935064d",
+      "sha256_after": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "inode_after": 400302
+    },
+    "input": { "type": "log" },
+    "agent": { "ip": "192.168.56.101", "name": "labvm", "id": "001" },
+    "manager": { "name": "windows" },
+    "rule": {
+      "firedtimes": 1,
+      "mail": true,
+      "level": 12,
+      "description": ".bash_history modified - possible history clearing/tampering",
+      "groups": ["local", "syslog", "sshd", "local", "syslog", "sshd", "log_tampering", "defense_evasion"],
+      "mitre": {
+        "technique": ["Clear Command History"],
+        "id": ["T1070.003"],
+        "tactic": ["Defense Evasion"]
+      },
+      "id": "100102"
+    },
+    "location": "syscheck",
+    "decoder": { "name": "syscheck_integrity_changed" },
+    "id": "1796125602.298036",
+    "full_log": "File '/home/cisco/.bash_history' modified\nMode: realtime\nChanged attributes: size,inode,mtime,md5,sha1,sha256\nSize changed from '2010' to '0'\nOld modification time was: '1795791141', now it is '1796125602'\nOld inode was: '400087', now it is '400302'\nOld md5sum was: 'dcec9e5e5adf7b0cdf8cf7d67e1f1d9c'\nNew md5sum is : 'd41d8cd98f00b204e9800998ecf8427e'\nOld sha1sum was: 'd2914fa29778187ab038f636b6f78bc25935064d'\nNew sha1sum is : 'da39a3ee5e6b4b0d3255bfef95601890afd80709'\nOld sha256sum was: 'b6901599329cc1a873da9ed95ea7885db0a49d96ef8a5a4a8b9a902e44640889'\nNew sha256sum is : 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'\n",
+    "timestamp": "2026-12-01T17:16:42.494+0530"
+  },
+  "fields": {
+    "syscheck.mtime_after": ["2026-12-01T17:16:42.000Z"],
+    "syscheck.mtime_before": ["2026-11-27T20:22:21.000Z"],
+    "timestamp": ["2026-12-01T11:46:42.494Z"]
+  },
+  "sort": [1796125602494]
+}

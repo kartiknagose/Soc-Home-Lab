@@ -1,0 +1,53 @@
+<!--
+  Custom Wazuh detection rule — closes the "shell history clearing" gap
+  identified in writeup #4.
+
+  Background: writeup #4 first tested `history -c && history -w` and
+  found ZERO detection. `history -c` alone only clears the shell's
+  in-memory history and touches no file on disk, so no FIM/log-based
+  SIEM can ever see it in isolation. But `history -w` forces that
+  (now-empty) history back to disk, which IS a real file write on
+  ~/.bash_history — and that's exactly the kind of event FIM is built
+  to catch, using the same changed_fields approach already proven
+  with rule 100101.
+
+  Prerequisite: ~/.bash_history is NOT in Wazuh's default FIM scope
+  (only /etc, /usr/bin, /usr/sbin, /bin, /sbin, /boot are watched by
+  default — not /home). Add the user's home directory to the agent's
+  <syscheck> realtime directories, e.g.:
+    <directories realtime="yes">/etc,/var/log,/home/cisco</directories>
+
+  Design: reuses the exact same pattern as rule 100101 — chain off the
+  generic FIM rule 550, match the specific file by regex, and check
+  Wazuh's changed_attributes list for "size" via <field name="changed_fields">.
+  No digit-count guessing, no numeric threshold tuning needed.
+
+  Status: CONFIRMED LIVE. Fired as rule 100102, level 12, on a real
+  `history -c && history -w` test against /home/cisco/.bash_history.
+  Alert id 1796125602.298036. Unlike auth.log (rule 100101), there is
+  no "self-logging floor" here — nothing else writes to .bash_history
+  on its own, so this alert shows a genuine, literal drop to 0 bytes
+  (size_before: 2010, size_after: 0), not an approximated one. Cleaner
+  evidence than 100101 for that reason.
+
+  Known, honest limitation: this rule fires on the disk WRITE
+  (`history -w`), not on `history -c` alone. A `history -c` with no
+  `-w` genuinely leaves nothing for any file-based tool to see — that
+  specific sub-case remains undetectable without command-execution
+  auditing (auditd). In practice this is a narrow edge case: clearing
+  history without ever writing it back to disk only outlives the
+  current shell session, since the shell's own exit would otherwise
+  flush history anyway in most configurations. The realistic attacker
+  action (the one actually tested here, and the one that actually
+  achieves persistent history removal) is caught.
+-->
+<rule id="100102" level="12">
+  <if_sid>550</if_sid>
+  <field name="file">\.bash_history$</field>
+  <field name="changed_fields">size</field>
+  <description>.bash_history modified - possible history clearing/tampering</description>
+  <mitre>
+    <id>T1070.003</id>
+  </mitre>
+  <group>local,syslog,sshd,log_tampering,defense_evasion,</group>
+</rule>

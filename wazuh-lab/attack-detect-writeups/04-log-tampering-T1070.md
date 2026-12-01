@@ -123,7 +123,7 @@ that chains off 550 and narrows to exactly that:
   <mitre>
     <id>T1070.002</id>
   </mitre>
-  <group>log_tampering,defense_evasion,</group>
+  <group>local,syslog,sshd,log_tampering,defense_evasion,</group>
 </rule>
 ```
 
